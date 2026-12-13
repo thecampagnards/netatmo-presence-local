@@ -60,6 +60,8 @@ class PresenceData:
     floodlight: dict[str, Any] = field(default_factory=dict)
     config: dict[str, Any] = field(default_factory=dict)
     events: list[dict[str, Any]] = field(default_factory=list)
+    # Whether the live playlist is open; it is refused while monitoring is off.
+    stream_open: bool | None = None
 
     @property
     def floodlight_mode(self) -> str | None:
@@ -86,8 +88,13 @@ class PresenceData:
 
     @property
     def monitoring(self) -> bool | None:
-        """Return whether video monitoring is enabled, if known."""
-        return parse_on_off(self.config_value("status", "monitoring"))
+        """Return whether video monitoring is enabled, if known.
+
+        Read from ``get_config`` when the firmware has it, otherwise from the
+        live playlist, which the camera refuses while monitoring is off.
+        """
+        reported = parse_on_off(self.config_value("status", "monitoring"))
+        return reported if reported is not None else self.stream_open
 
     @property
     def last_event(self) -> dict[str, Any] | None:
@@ -152,9 +159,11 @@ class NetatmoPresenceCoordinator(DataUpdateCoordinator[PresenceData]):
                 self.capabilities.add(capability)
 
         # Firmwares disagree on the playlist path, so try each in turn and
-        # keep the first that answers.
+        # keep the first that exists. A playlist refused with a 403 exists too:
+        # that is the camera with monitoring off, and the stream comes back as
+        # soon as monitoring is turned on again.
         for path in STREAM_PATHS:
-            if await self.api.probe(path, read_body=False):
+            if await self.api.async_stream_state(path) is not None:
                 self.stream_path = path
                 self.capabilities.add(CAP_STREAM)
                 break
@@ -235,6 +244,11 @@ class NetatmoPresenceCoordinator(DataUpdateCoordinator[PresenceData]):
             if self.supports(CAP_EVENTS):
                 payload = await self.api.async_get_events()
                 data.events = extract_events(payload)
+
+            # Without get_config, the playlist is the only thing that tells
+            # whether monitoring is on; it is a few hundred bytes.
+            if self.stream_path is not None and data.monitoring is None:
+                data.stream_open = await self.api.async_stream_state(self.stream_path)
         except NetatmoLocalAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except (NetatmoLocalConnectionError, NetatmoLocalError) as err:

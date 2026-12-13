@@ -115,17 +115,21 @@ Verified against a Netatmo Presence on firmware reporting `product_name: noc`:
 
 So on that firmware you get the floodlight, the camera and the monitoring
 switch — no event sensors and no diagnostic sensors, because nothing reports
-them. Two behaviours worth knowing about, both handled:
+them. Three behaviours worth knowing about, all handled:
 
 - **Unknown routes return the web server's HTML error page**, not a JSON
   error. Any HTML body is therefore read as "command absent", including under
   an HTTP 200.
 - **`changestatus` only routes when `status` is present**, so it cannot be
   probed without switching monitoring. It is part of the documented command
-  set and is taken as available once any other command answered. Since a
-  firmware without `get_config` cannot report monitoring back, that switch
-  shows an assumed state: Home Assistant offers explicit on/off buttons, and
-  the state is tracked from the commands sent.
+  set and is taken as available once any other command answered.
+- **With monitoring off, the HLS playlists answer an empty `403`**, while the
+  snapshot and every command keep answering `200`. A wrong device key, on the
+  other hand, gets `404` everywhere. So a refused playlist is not an
+  authentication error: the stream is kept, and comes back as soon as
+  monitoring is on again. The same `403` is how the monitoring switch reads
+  its state on firmwares without `get_config`: the playlist is checked on
+  every poll.
 
 To see what your camera exposes without going through Home Assistant, use
 either probe script — they take the same arguments and print the same report:
@@ -392,8 +396,8 @@ at least one **topic**.
   inferred from the picture, after dark only (see *Floodlight feedback*).
 - Detection goes through polling: expect up to 30 seconds of latency, and
   only on firmwares that implement `get_events_until` — several do not.
-- Monitoring cannot be read back without `get_config`; its switch then shows
-  an assumed state.
+- Without `get_config`, monitoring is read from whether the live playlist is
+  served; on a firmware with neither, its switch shows an assumed state.
 - Available commands vary by firmware; run `scripts/probe.py` to see what
   yours exposes.
 

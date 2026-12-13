@@ -234,7 +234,7 @@ class StreamDiscoveryTest(unittest.TestCase):
     def first_served(self) -> str | None:
         """Mirror the coordinator's preference order over the real server."""
         for path in const.STREAM_PATHS:
-            if asyncio.run(self.client.probe(path)):
+            if asyncio.run(self.client.async_stream_state(path)) is not None:
                 return path
         return None
 
@@ -249,6 +249,25 @@ class StreamDiscoveryTest(unittest.TestCase):
     def test_no_playlist_at_all_means_no_stream(self):
         self.camera.stream_paths = set()
         self.assertIsNone(self.first_served())
+
+    def test_a_playlist_refused_while_monitoring_is_off_is_still_found(self):
+        # Issue #1: a 403 on the playlist used to fail the whole setup.
+        self.camera.stream_paths = {"live/index.m3u8"}
+        self.camera.monitoring = False
+        self.assertEqual(self.first_served(), "live/index.m3u8")
+
+    def test_the_playlist_tells_whether_monitoring_is_on(self):
+        self.camera.stream_paths = {"live/index.m3u8"}
+        state = self.client.async_stream_state
+        self.assertTrue(asyncio.run(state("live/index.m3u8")))
+        self.camera.monitoring = False
+        self.assertFalse(asyncio.run(state("live/index.m3u8")))
+        self.assertIsNone(asyncio.run(state("live/index_local.m3u8")))
+
+    def test_monitoring_off_does_not_block_the_snapshot(self):
+        self.camera.monitoring = False
+        image = asyncio.run(self.client.async_get_snapshot())
+        self.assertTrue(image.startswith(b"\xff\xd8\xff"))
 
 
 class SetupSequenceTest(unittest.TestCase):
