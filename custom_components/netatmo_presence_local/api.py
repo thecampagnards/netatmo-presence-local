@@ -249,6 +249,35 @@ class NetatmoPresenceLocalApi:
                 f"Cannot reach {self._host}: {err}"
             ) from err
 
+    async def async_stream_state(self, path: str) -> bool | None:
+        """Return whether the HLS playlist at ``path`` can be watched right now.
+
+        ``True``: it is served. ``False``: it exists but the camera refuses it,
+        which is what a Presence does with video monitoring off -- the
+        playlists answer 403 while the snapshot and every command keep
+        answering 200. ``None``: the firmware has no such playlist (404).
+
+        A 403 is not read as a wrong device key here: a wrong key makes the
+        camera answer 404 everywhere, which discovery already catches.
+        """
+        url = self.path_url(path)
+        try:
+            async with self._session.get(url, timeout=self._timeout) as resp:
+                status = resp.status
+        except TimeoutError as err:
+            raise NetatmoLocalConnectionError(
+                f"Timeout talking to {self._host}"
+            ) from err
+        except aiohttp.ClientError as err:
+            raise NetatmoLocalConnectionError(
+                f"Cannot reach {self._host}: {err}"
+            ) from err
+        if status < 400:
+            return True
+        if status in (401, 403):
+            return False
+        return None
+
     # -- Commands ------------------------------------------------------------
 
     async def async_ping(self) -> dict[str, Any]:

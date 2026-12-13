@@ -26,7 +26,9 @@ from .const import (
     CAP_STREAM,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
+    LIGHT_SCAN_INTERVAL,
     STREAM_PATHS,
+    SUN_ENTITY,
 )
 from .helpers import (
     config_lookup,
@@ -34,7 +36,9 @@ from .helpers import (
     parse_on_off,
     remembered_passive_mode,
     restore_target,
+    should_sample_light,
 )
+from .imaging import snapshot_saturation
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,6 +60,8 @@ class PresenceData:
     floodlight: dict[str, Any] = field(default_factory=dict)
     config: dict[str, Any] = field(default_factory=dict)
     events: list[dict[str, Any]] = field(default_factory=list)
+    # Whether the live playlist is open; it is refused while monitoring is off.
+    stream_open: bool | None = None
 
     @property
     def floodlight_mode(self) -> str | None:
@@ -82,8 +88,13 @@ class PresenceData:
 
     @property
     def monitoring(self) -> bool | None:
-        """Return whether video monitoring is enabled, if known."""
-        return parse_on_off(self.config_value("status", "monitoring"))
+        """Return whether video monitoring is enabled, if known.
+
+        Read from ``get_config`` when the firmware has it, otherwise from the
+        live playlist, which the camera refuses while monitoring is off.
+        """
+        reported = parse_on_off(self.config_value("status", "monitoring"))
+        return reported if reported is not None else self.stream_open
 
     @property
     def last_event(self) -> dict[str, Any] | None:
@@ -118,6 +129,9 @@ class NetatmoPresenceCoordinator(DataUpdateCoordinator[PresenceData]):
         # The mode the floodlight rests in, so turning the light off can put
         # it back rather than always disabling it.
         self.passive_mode: str | None = None
+        # Reads the lamp's actual state off the picture; set up when the
+        # firmware serves snapshots.
+        self.light: NetatmoPresenceLightCoordinator | None = None
 
     async def async_discover(self) -> None:
         """Probe the firmware once and record what it supports."""
@@ -145,9 +159,11 @@ class NetatmoPresenceCoordinator(DataUpdateCoordinator[PresenceData]):
                 self.capabilities.add(capability)
 
         # Firmwares disagree on the playlist path, so try each in turn and
-        # keep the first that answers.
+        # keep the first that exists. A playlist refused with a 403 exists too:
+        # that is the camera with monitoring off, and the stream comes back as
+        # soon as monitoring is turned on again.
         for path in STREAM_PATHS:
-            if await self.api.probe(path, read_body=False):
+            if await self.api.async_stream_state(path) is not None:
                 self.stream_path = path
                 self.capabilities.add(CAP_STREAM)
                 break
@@ -228,9 +244,85 @@ class NetatmoPresenceCoordinator(DataUpdateCoordinator[PresenceData]):
             if self.supports(CAP_EVENTS):
                 payload = await self.api.async_get_events()
                 data.events = extract_events(payload)
+
+            # Without get_config, the playlist is the only thing that tells
+            # whether monitoring is on; it is a few hundred bytes.
+            if self.stream_path is not None and data.monitoring is None:
+                data.stream_open = await self.api.async_stream_state(self.stream_path)
         except NetatmoLocalAuthError as err:
             raise ConfigEntryAuthFailed(str(err)) from err
         except (NetatmoLocalConnectionError, NetatmoLocalError) as err:
             raise UpdateFailed(str(err)) from err
 
         return data
+
+
+@dataclass(frozen=True)
+class LightData:
+    """What the last snapshot said about the floodlight."""
+
+    # Mean HSV saturation of the snapshot, rounded; None when none was analysed.
+    saturation: float | None = None
+    # Elevation of the sun when it was taken; None without a sun entity.
+    sun_elevation: float | None = None
+
+
+class NetatmoPresenceLightCoordinator(DataUpdateCoordinator[LightData]):
+    """Tell from the picture whether the floodlight is lit.
+
+    The camera never reports the lamp itself, only the configured mode, so a
+    floodlight that switches on by itself in ``auto`` is invisible to the main
+    poll. Snapshots are analysed instead, every couple of seconds and only
+    after sunset: in the dark the picture is infrared (grey) unless the lamp
+    is on.
+    """
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        api: NetatmoPresenceLocalApi,
+    ) -> None:
+        """Initialise the light feedback coordinator."""
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN} {api.host} light",
+            update_interval=LIGHT_SCAN_INTERVAL,
+            config_entry=entry,
+            # Only notify entities when the reading actually changes.
+            always_update=False,
+        )
+        self.api = api
+
+    def _sun_elevation(self) -> float | None:
+        """Return the current elevation of the sun, if Home Assistant knows it."""
+        state = self.hass.states.get(SUN_ENTITY)
+        if state is None:
+            return None
+        value = state.attributes.get("elevation")
+        return float(value) if isinstance(value, int | float) else None
+
+    async def _async_update_data(self) -> LightData:
+        """Analyse a fresh snapshot, when it is dark enough to matter."""
+        elevation = self._sun_elevation()
+        if not should_sample_light(elevation):
+            return LightData(sun_elevation=elevation)
+
+        try:
+            jpeg = await self.api.async_get_snapshot()
+        except NetatmoLocalAuthError as err:
+            # The main coordinator owns re-authentication.
+            raise UpdateFailed(str(err)) from err
+        except NetatmoLocalError as err:
+            raise UpdateFailed(str(err)) from err
+
+        try:
+            saturation = await self.hass.async_add_executor_job(
+                snapshot_saturation, jpeg
+            )
+        except (OSError, ValueError) as err:
+            raise UpdateFailed(f"Unreadable snapshot: {err}") from err
+
+        # Rounded, so a steady picture does not count as a change every poll.
+        return LightData(saturation=round(saturation), sun_elevation=elevation)

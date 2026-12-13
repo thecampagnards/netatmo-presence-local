@@ -49,6 +49,25 @@ STREAM_PATHS: Final = ("live/index_local.m3u8", "live/index.m3u8")
 # command asks for -- observed as HTTP 409 {"code": 7, "message": "Already on"}.
 ALREADY_IN_STATE_CODE: Final = 7
 
+# --- Floodlight feedback ------------------------------------------------------
+# No command reports whether the lamp is actually lit: ``floodlight_get_config``
+# only returns the configured mode, and in ``auto`` the camera switches the lamp
+# on by itself. The picture does tell, though. After dark the camera films in
+# infrared, which is grey: every pixel has R == G == B. The moment the
+# floodlight comes on it films in colour again. Measured on a Presence, the
+# mean HSV saturation of a snapshot is 0.0 in infrared and 210-236 when lit,
+# headlights in the frame included, so a single threshold separates them.
+LIGHT_SCAN_INTERVAL: Final = timedelta(seconds=2)
+# Mean saturation (0-255) at or below which a snapshot is read as infrared.
+NIGHT_VISION_MAX_SATURATION: Final = 25.0
+# Snapshots are decoded at this size: plenty for a mean, and ~40 ms per frame.
+SATURATION_SAMPLE_SIZE: Final = (160, 90)
+# The camera films in colour by day too, so colour only means "lit" once it is
+# really dark. Below civil twilight (sun 6 degrees under the horizon) the
+# camera is in infrared unless the floodlight is on.
+SUN_ENTITY: Final = "sun.sun"
+NIGHT_SUN_ELEVATION: Final = -6.0
+
 # --- Capabilities -----------------------------------------------------------
 # Probed once at setup: an entity is only created when its backing endpoint
 # actually answers on this firmware.

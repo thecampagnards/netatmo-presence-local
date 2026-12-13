@@ -157,6 +157,11 @@ def _handler_for(camera: FakeCamera):
             if rest == "live/snapshot_720.jpg":
                 return self._send(200, JPEG, "image/jpeg")
             if rest in camera.stream_paths:
+                if not camera.monitoring:
+                    # Observed on a Presence: with monitoring off the playlists
+                    # are refused with an empty 403, while the snapshot and the
+                    # commands keep answering.
+                    return self._send(403, b"", "text/html")
                 return self._send(200, b"#EXTM3U\n", "application/vnd.apple.mpegurl")
             return self._send(camera.missing_status, ERROR_PAGE, "text/html")
 

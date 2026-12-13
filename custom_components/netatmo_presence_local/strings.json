@@ -104,6 +104,9 @@
       },
       "wifi_strength": {
         "name": "Wi-Fi strength"
+      },
+      "image_saturation": {
+        "name": "Image saturation"
       }
     },
     "binary_sensor": {
@@ -118,6 +121,12 @@
       },
       "animal": {
         "name": "Animal"
+      },
+      "floodlight_lit": {
+        "name": "Floodlight lit"
+      },
+      "night_vision": {
+        "name": "Night vision"
       }
     },
     "button": {
