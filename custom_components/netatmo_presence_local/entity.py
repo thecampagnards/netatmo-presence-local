@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, MANUFACTURER
-from .coordinator import NetatmoPresenceCoordinator, PresenceData
+from .coordinator import LightData, NetatmoPresenceCoordinator, PresenceData
 from .helpers import model_name
 
 
@@ -41,6 +42,42 @@ class NetatmoPresenceEntity(CoordinatorEntity[NetatmoPresenceCoordinator]):
     def data(self) -> PresenceData:
         """Return the latest poll result."""
         return self.coordinator.data
+
+
+class NetatmoLightFeedbackEntity(NetatmoPresenceEntity):
+    """An entity that also follows the snapshot-based light coordinator.
+
+    It stays bound to the main coordinator, which owns the device and the
+    floodlight mode, and additionally refreshes whenever a snapshot has been
+    analysed.
+    """
+
+    async def async_added_to_hass(self) -> None:
+        """Subscribe to the light coordinator as well."""
+        await super().async_added_to_hass()
+        if self.coordinator.light is not None:
+            self.async_on_remove(
+                self.coordinator.light.async_add_listener(self._handle_light_update)
+            )
+
+    @callback
+    def _handle_light_update(self) -> None:
+        """Write the state after a snapshot was analysed."""
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        """Return False while snapshots cannot be read."""
+        light = self.coordinator.light
+        return super().available and light is not None and light.last_update_success
+
+    @property
+    def light_data(self) -> LightData:
+        """Return the latest snapshot analysis."""
+        light = self.coordinator.light
+        if light is None or light.data is None:
+            return LightData()
+        return light.data
 
 
 def _as_str(value: object) -> str | None:

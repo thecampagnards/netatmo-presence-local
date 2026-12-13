@@ -11,15 +11,16 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
 from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import NetatmoPresenceConfigEntry
-from .const import CAP_CONFIG, CAP_EVENTS
+from .const import CAP_CONFIG, CAP_EVENTS, CAP_SNAPSHOT
 from .coordinator import PresenceData
-from .entity import NetatmoPresenceEntity
+from .entity import NetatmoLightFeedbackEntity, NetatmoPresenceEntity
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -109,12 +110,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensors the camera actually reports."""
     coordinator = entry.runtime_data
-    async_add_entities(
+    entities: list[SensorEntity] = [
         NetatmoPresenceSensor(coordinator, description)
         for description in SENSORS
         if coordinator.supports(description.capability)
         and description.value_fn(coordinator.data) is not None
-    )
+    ]
+    if coordinator.supports(CAP_SNAPSHOT) and coordinator.light is not None:
+        entities.append(NetatmoImageSaturationSensor(coordinator))
+    async_add_entities(entities)
 
 
 class NetatmoPresenceSensor(NetatmoPresenceEntity, SensorEntity):
@@ -138,3 +142,25 @@ class NetatmoPresenceSensor(NetatmoPresenceEntity, SensorEntity):
         if self.entity_description.attributes_fn is None:
             return None
         return self.entity_description.attributes_fn(self.data)
+
+
+class NetatmoImageSaturationSensor(NetatmoLightFeedbackEntity, SensorEntity):
+    """Mean colour saturation of the last analysed snapshot.
+
+    The raw reading behind the night vision and floodlight lit sensors, for
+    checking the threshold against a given camera. Disabled by default.
+    """
+
+    _attr_translation_key = "image_saturation"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(self, coordinator) -> None:
+        """Initialise the saturation sensor."""
+        super().__init__(coordinator, "image_saturation")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the mean saturation (0-255), when a snapshot was analysed."""
+        return self.light_data.saturation

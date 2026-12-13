@@ -2,7 +2,12 @@
   "entity": {
     "binary_sensor": {
       "animal": { "default": "mdi:paw" },
+      "floodlight_lit": {
+        "default": "mdi:spotlight",
+        "state": { "on": "mdi:spotlight-beam" }
+      },
       "motion": { "default": "mdi:motion-sensor" },
+      "night_vision": { "default": "mdi:weather-night" },
       "person": { "default": "mdi:walk" },
       "vehicle": { "default": "mdi:car" }
     },
@@ -20,6 +25,7 @@
     },
     "sensor": {
       "firmware": { "default": "mdi:chip" },
+      "image_saturation": { "default": "mdi:palette" },
       "last_event": { "default": "mdi:calendar-clock" },
       "last_event_type": { "default": "mdi:shape-outline" },
       "power_status": { "default": "mdi:power-plug" },

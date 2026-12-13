@@ -105,10 +105,13 @@ Verified against a Netatmo Presence on firmware reporting `product_name: noc`:
 | `command/floodlight_get_config` | ✅ the full floodlight configuration |
 | `command/changestatus?status=on` | ✅ answers `409 {"code": 7, "Already on"}` |
 | `live/snapshot_720.jpg` | ✅ ~240 kB JPEG |
-| `live/index.m3u8` | ✅ HLS playlist |
+| `live/index.m3u8` | ✅ HLS master playlist |
+| `live/files/{high,medium,low,poor}/index.m3u8` | ✅ one playlist per quality: 1080p, 720p, 360p, 216p, 24 fps, 2 s segments |
 | `live/index_local.m3u8` | ❌ absent |
+| `live/snapshot_1080.jpg`, `snapshot_360.jpg`, `snapshot.jpg` | ❌ absent: 720 is the only still |
 | `command/get_config` and every config variant tried | ❌ absent |
 | `command/get_events_until` (with or without parameters) | ❌ absent |
+| `command/floodlight_get_status`, `floodlight_status`, `get_floodlight`, `get_status`, `status`, `get_state`, `get_settings`, `get_info`, `get_light`, `get_ir`, `get_temperature`, `get_sd_status` | ❌ absent: nothing reports whether the lamp is lit |
 
 So on that firmware you get the floodlight, the camera and the monitoring
 switch — no event sensors and no diagnostic sensors, because nothing reports
@@ -183,6 +186,37 @@ in automatic mode.
 | Last event type | `sensor` | `human`, `vehicle`, … |
 | SD card, power, firmware, Wi-Fi status | `sensor` | Diagnostics |
 
+### Floodlight feedback
+
+| Entity | Type | Purpose |
+| --- | --- | --- |
+| Floodlight lit | `binary_sensor` (`light`) | Whether the lamp is **physically** on, `auto` included |
+| Night vision | `binary_sensor` | Whether the camera films in infrared |
+| Image saturation | `sensor`, diagnostic, disabled by default | The raw reading behind both |
+
+The camera has no command that reports the lamp itself (see the probe table
+above), so these sensors read it off the picture. After dark the camera films
+in infrared, and an infrared frame is grey: every pixel has R = G = B. The
+moment the floodlight comes on it films in colour again. Measured on a
+Presence, the mean saturation of a snapshot is **0.0** in infrared — a car's
+headlights in the frame included — and **210 to 236** when lit, so one
+threshold separates them with a wide margin.
+
+How it runs:
+
+- From sunset onwards, a 720p snapshot is fetched every **2 seconds** and
+  decoded at 160×90, which takes about 40 ms. By day nothing is fetched.
+- *Floodlight lit* only turns on once the sun is 6° below the horizon. Before
+  that the camera may still film in colour by daylight, so colour proves
+  nothing; the sensor reads off.
+- It relies on the `sun.sun` entity, which Home Assistant creates by default.
+  Without it *Floodlight lit* stays unknown, while *Night vision* still works.
+- A disabled floodlight (mode `off`) always reads off.
+
+This is what makes a floodlight in `auto` usable from automations: it lights up
+by itself on a person or a vehicle, and *Floodlight lit* follows within about
+two seconds — for instance to switch on the other lights of the property.
+
 Detection sensors read the camera's event log every 30 seconds and stay on for
 90 seconds after an event. For real-time detection, keep the webhooks of the
 official Netatmo integration: this component targets local control, not
@@ -197,13 +231,15 @@ There are three different delays, and only one of them is avoidable:
 | A change you make from Home Assistant | none — applied locally as soon as the camera accepts it |
 | A change made elsewhere (Netatmo app, another client) | up to 30 seconds, the polling interval |
 | A detection appearing on a `binary_sensor` | up to 30 seconds, then it stays on for 90 |
+| The lamp lighting up by itself, on *Floodlight lit* | about 2 seconds, after dark only |
 
 Commands do not wait for a re-read: the camera echoes back exactly the
 configuration it was handed, so the answer is already known and is applied
 straight away. The regular poll then confirms it.
 
-One delay no amount of polling fixes: in `auto` mode the camera never reports
-whether the lamp is physically lit, only the configured mode. Same for
+In `auto` mode the camera never reports whether the lamp is physically lit,
+only the configured mode: the *Floodlight lit* sensor reads it off the picture
+instead. Same for
 monitoring on firmwares without `get_config` — the switch shows the state this
 integration last set, not one read back from the camera.
 
@@ -284,6 +320,31 @@ automation:
           mode: auto
 ```
 
+Switch the other outdoor lights on when the Presence lights up by itself, and
+off again two minutes after it goes dark:
+
+```yaml
+automation:
+  - alias: Follow the Presence floodlight
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.parking_floodlight_lit
+        to: "on"
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.garden
+      - wait_for_trigger:
+          - trigger: state
+            entity_id: binary_sensor.parking_floodlight_lit
+            to: "off"
+            for: "00:02:00"
+      - action: light.turn_off
+        target:
+          entity_id: light.garden
+```
+
 ## Local API
 
 The endpoints in use, all `GET`:
@@ -296,7 +357,7 @@ The endpoints in use, all `GET`:
 | `/<key>/command/changestatus?status=on\|off` | Video monitoring; `409` code `7` means it was already in that state |
 | `/<key>/command/get_config` | Module configuration |
 | `/<key>/command/get_events_until?offset=<n>` | Event log |
-| `/<key>/live/snapshot_720.jpg` | Still image |
+| `/<key>/live/snapshot_720.jpg` | Still image; also analysed for floodlight feedback |
 | `/<key>/live/index_local.m3u8`, `/<key>/live/index.m3u8` | HLS stream |
 
 `floodlight_set_config` replaces the whole object. The integration therefore
@@ -327,8 +388,8 @@ at least one **topic**.
 
 ## Known limitations
 
-- The floodlight's `auto` mode does not report the lamp's real state; only the
-  configured mode is observable.
+- The floodlight's `auto` mode does not report the lamp's real state; it is
+  inferred from the picture, after dark only (see *Floodlight feedback*).
 - Detection goes through polling: expect up to 30 seconds of latency, and
   only on firmwares that implement `get_events_until` — several do not.
 - Monitoring cannot be read back without `get_config`; its switch then shows

@@ -21,11 +21,12 @@ from .api import NetatmoLocalError, NetatmoPresenceLocalApi
 from .const import (
     ATTR_COMMAND,
     ATTR_PARAMS,
+    CAP_SNAPSHOT,
     CONF_VKEY,
     DOMAIN,
     SERVICE_RAW_COMMAND,
 )
-from .coordinator import NetatmoPresenceCoordinator
+from .coordinator import NetatmoPresenceCoordinator, NetatmoPresenceLightCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -69,6 +70,12 @@ async def async_setup_entry(
         raise ConfigEntryNotReady(str(err)) from err
 
     await coordinator.async_config_entry_first_refresh()
+
+    if coordinator.supports(CAP_SNAPSHOT):
+        coordinator.light = NetatmoPresenceLightCoordinator(hass, entry, api)
+        # A failed first read only leaves the light entities unavailable until
+        # the next one: it must not hold the whole camera back.
+        await coordinator.light.async_refresh()
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)

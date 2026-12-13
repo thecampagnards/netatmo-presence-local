@@ -13,6 +13,8 @@ from .const import (
     FLOODLIGHT_MODE_AUTO,
     FLOODLIGHT_MODE_OFF,
     MODEL_BY_TYPE,
+    NIGHT_SUN_ELEVATION,
+    NIGHT_VISION_MAX_SATURATION,
 )
 
 _NESTED_CONFIG_KEYS = ("module", "camera", "home")
@@ -167,3 +169,38 @@ def restore_target(remembered: Any) -> str:
     if isinstance(remembered, str) and remembered:
         return remembered
     return FLOODLIGHT_MODE_OFF
+
+
+def should_sample_light(sun_elevation: float | None) -> bool:
+    """Return True when snapshots are worth analysing for floodlight feedback.
+
+    Sampling starts at sunset, so the night vision sensor follows the camera
+    through dusk. Without a sun entity there is no way to tell, so sample.
+    """
+    return sun_elevation is None or sun_elevation < 0
+
+
+def is_night_vision(saturation: float | None) -> bool | None:
+    """Return True when a snapshot of this mean saturation is infrared."""
+    if saturation is None:
+        return None
+    return saturation <= NIGHT_VISION_MAX_SATURATION
+
+
+def floodlight_lit(
+    saturation: float | None, sun_elevation: float | None, mode: str | None
+) -> bool | None:
+    """Return whether the floodlight is physically lit, as far as one can tell.
+
+    ``None`` means "cannot tell": no snapshot was analysed, or there is no sun
+    entity to say whether colour in the picture comes from the lamp or from
+    daylight. By day and at twilight the lamp is reported off.
+    """
+    if mode == FLOODLIGHT_MODE_OFF:
+        return False
+    if sun_elevation is None:
+        return None
+    if sun_elevation > NIGHT_SUN_ELEVATION:
+        return False
+    night_vision = is_night_vision(saturation)
+    return None if night_vision is None else not night_vision

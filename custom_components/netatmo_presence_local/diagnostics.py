@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -27,4 +28,9 @@ async def async_get_config_entry_diagnostics(
         "config": async_redact_data(data.config, TO_REDACT),
         "event_count": len(data.events),
         "last_event": async_redact_data(data.last_event or {}, TO_REDACT),
+        "light": (
+            asdict(coordinator.light.data)
+            if coordinator.light is not None and coordinator.light.data is not None
+            else None
+        ),
     }
